@@ -31,21 +31,37 @@ async function notifyAdmins(payloadBuilder) {
     } catch (e) {}
   }
 }
-
 const UPI_ID = "9694421148@fam";
 const SUPPORT_CHANNEL = "https://t.me/adityachoudhary5";
+const WEBSITE_URL = process.env.WEBSITE_URL || config.WEBSITE_URL || "https://example.com";
 const CURRENCY_RATE = config.CURRENCY_RATE || 84;
+
+const CATEGORIES = {
+  nonroot: "📱 NON ROOT",
+  root: "⚙️ ROOT",
+  ios: "🍎 IOS",
+  pc: "💻 PC"
+};
 
 // Local JSON file storage path (no MongoDB)
 const dbFilePath = path.join(__dirname, 'shop_db.json');
 let shopDb = {
+  categories: {
+    drake: "nonroot",
+    myth: "nonroot",
+    primehook: "root",
+    phantom: "ios",
+    aimhack: "pc",
+    dripclient: "nonroot",
+    xreg: "nonroot"
+  },
   products: {
-    drake: "🔥 Drake Panel",
-    myth: "⚡ Myth Mod",
-    primehook: "🍏 PRIME HOOK",
+    drake: "🔥 Drake Panel 🛠️",
+    myth: "⚡ Myth Mod 🛠️",
+    primehook: "🍏 PRIME HOOK 🛠️",
     phantom: "☠️ PHANTOM Android+ IOS 🔴",
     aimhack: "🎯 AIM HACK 🛠️",
-    dripclient: "👾 DRIP CLIENT APK MOD",
+    dripclient: "👾 DRIP CLIENT APK MOD 🛠️",
     xreg: "🎴 X - REG FF { MAIN ID SAFE } 🔴"
   },
   maintenance: {
@@ -107,7 +123,9 @@ axios.interceptors.request.use((request) => {
             const callback = button.callback_data || "";
             let style = "success";
 
-            if (button.text === "🛍️ Shop") {
+            if (button.text === "🛍️ Shop" || button.url) {
+              style = "primary";
+            } else if (callback.startsWith("cat_")) {
               style = "primary";
             } else if (callback.startsWith("panel_")) {
               const productKey = callback.slice(6);
@@ -135,7 +153,8 @@ try {
     const raw = fs.readFileSync(dbFilePath, 'utf8');
     if (raw && raw.trim().length > 0) {
       const parsed = JSON.parse(raw);
-      if (parsed.products) shopDb.products = parsed.products;
+      if (parsed.categories) shopDb.categories = { ...shopDb.categories, ...parsed.categories };
+      if (parsed.products) shopDb.products = { ...shopDb.products, ...parsed.products };
       if (parsed.maintenance) shopDb.maintenance = { ...shopDb.maintenance, ...parsed.maintenance };
       if (parsed.links) shopDb.links = { ...shopDb.links, ...parsed.links };
       if (parsed.prices) shopDb.prices = { ...shopDb.prices, ...parsed.prices };
@@ -181,7 +200,7 @@ function getMainMenuMarkup(user) {
   const usdBal = (user.balance / CURRENCY_RATE).toFixed(2);
 
   const welcomeText =
-`🌸 - <b>TATSER PANEL SHOP</b> - 🌸
+`🌸 - <b>TATSER PANEL SHOP</b> - 🌸 🛠️
 
 👤 Hello, <code>${user.name}</code> !
 
@@ -203,6 +222,7 @@ function getMainMenuMarkup(user) {
   const reply_markup = {
     inline_keyboard: [
       [{ text: "🛍️ Shop", callback_data: "shop" }],
+      [{ text: "🌐 Website", url: WEBSITE_URL }],
       [{ text: "💳 Add Balance", callback_data: "add_balance" }, { text: "📦 My Orders", callback_data: "my_orders" }],
       [{ text: "👤 My Profile", callback_data: "profile" }, { text: "🔗 Referral", callback_data: "referral" }],
       [{ text: "🎡 Daily Spin", callback_data: "daily_spin" }, { text: "📞 Support", callback_data: "support" }]
@@ -261,11 +281,11 @@ async function updateKeypadMenu(chatId, messageId, user) {
     });
   } catch (e) {}
 }
-
 // Health check route
 app.get('/', (req, res) => {
   res.status(200).send('Bot server is running.');
 });
+
 // Telegram Webhook Route
 app.post('/webhook', async (req, res) => {
   res.sendStatus(200);
@@ -312,14 +332,48 @@ app.post('/webhook', async (req, res) => {
           parse_mode: "HTML"
         });
       }
+      else if (text.startsWith('/setcat')) {
+        if (!isAdmin(from.id)) return;
+        const parts = text.split(" ");
+        const catKey = (parts[2] || "").toLowerCase();
+        if (parts.length < 3 || !CATEGORIES[catKey]) {
+          await axios.post(`${TELEGRAM_API}/sendMessage`, {
+            chat_id: chatId,
+            text: "⚠️ Use: <code>/setcat productKey nonroot|root|ios|pc</code>",
+            parse_mode: "HTML"
+          });
+          return;
+        }
+        const productKey = parts[1].toLowerCase();
+        if (!shopDb.categories) shopDb.categories = {};
+        shopDb.categories[productKey] = catKey;
+        saveData();
+
+        await axios.post(`${TELEGRAM_API}/sendMessage`, {
+          chat_id: chatId,
+          text: `✅ Category for <code>${productKey}</code> set to <b>${CATEGORIES[catKey]}</b>!`,
+          parse_mode: "HTML"
+        });
+      }
       else if (text.startsWith('/addproduct')) {
         if (!isAdmin(from.id)) return;
         const parts = text.split(" ");
         if (parts.length < 3) return;
         const productKey = parts[1].toLowerCase();
-        const productDisplayName = parts.slice(2).join(" ");
+        let catKey = "nonroot";
+        let nameParts = parts.slice(2);
+
+        if (CATEGORIES[nameParts[0]?.toLowerCase()]) {
+          catKey = nameParts[0].toLowerCase();
+          nameParts = nameParts.slice(1);
+        }
+        if (nameParts.length === 0) return;
+
+        const productDisplayName = nameParts.join(" ");
 
         shopDb.products[productKey] = productDisplayName;
+        if (!shopDb.categories) shopDb.categories = {};
+        shopDb.categories[productKey] = catKey;
         if (shopDb.maintenance[productKey] === undefined) shopDb.maintenance[productKey] = false;
         if (!shopDb.stock[productKey]) shopDb.stock[productKey] = { "1h": [], "3h": [], "6h": [] };
         if (!shopDb.prices[productKey]) shopDb.prices[productKey] = { "1h": 10, "3h": 30, "6h": 60 };
@@ -328,7 +382,7 @@ app.post('/webhook', async (req, res) => {
 
         await axios.post(`${TELEGRAM_API}/sendMessage`, {
           chat_id: chatId,
-          text: `✅ <b>Product Added & Saved!</b>\n🆔 Key: <code>${productKey}</code>\n🏷️ Name: <b>${productDisplayName}</b>`,
+          text: `✅ <b>Product Added & Saved!</b>\n🆔 Key: <code>${productKey}</code>\n🏷️ Name: <b>${productDisplayName}</b>\n📂 Category: <b>${CATEGORIES[catKey]}</b>`,
           parse_mode: "HTML"
         });
       }
@@ -338,6 +392,7 @@ app.post('/webhook', async (req, res) => {
         if (parts.length < 2) return;
         const productKey = parts[1].toLowerCase();
         delete shopDb.products[productKey];
+        if (shopDb.categories) delete shopDb.categories[productKey];
         delete shopDb.maintenance[productKey];
         delete shopDb.prices[productKey];
         delete shopDb.stock[productKey];
@@ -360,7 +415,9 @@ app.post('/webhook', async (req, res) => {
         const duration = firstLineParts[2].toLowerCase();
 
         if (!shopDb.products[panel]) {
-          shopDb.products[panel] = panel.toUpperCase();
+          shopDb.products[panel] = `${panel.toUpperCase()} 🛠️`;
+          if (!shopDb.categories) shopDb.categories = {};
+          if (!shopDb.categories[panel]) shopDb.categories[panel] = "nonroot";
           if (shopDb.maintenance[panel] === undefined) shopDb.maintenance[panel] = false;
           if (!shopDb.links[panel]) shopDb.links[panel] = { apk: "", demo: "" };
         }
@@ -390,7 +447,9 @@ app.post('/webhook', async (req, res) => {
         const newKey = parts.slice(3).join(" ");
 
         if (!shopDb.products[panel]) {
-          shopDb.products[panel] = panel.toUpperCase();
+          shopDb.products[panel] = `${panel.toUpperCase()} 🛠️`;
+          if (!shopDb.categories) shopDb.categories = {};
+          if (!shopDb.categories[panel]) shopDb.categories[panel] = "nonroot";
           if (shopDb.maintenance[panel] === undefined) shopDb.maintenance[panel] = false;
           if (!shopDb.links[panel]) shopDb.links[panel] = { apk: "", demo: "" };
         }
@@ -478,7 +537,6 @@ app.post('/webhook', async (req, res) => {
           await axios.post(`${TELEGRAM_API}/deleteMessage`, { chat_id: chatId, message_id: messageId });
         } catch (e) {}
       };
-
       if (data === "main_menu") {
         await deletePrevMessage();
         const menu = getMainMenuMarkup(user);
@@ -491,33 +549,71 @@ app.post('/webhook', async (req, res) => {
       }
       else if (data === "shop") {
         await deletePrevMessage();
-        const shopText = `🛒 <b>APNA PRODUCT CHUNLO!</b>\n\nSelect your panel below:`;
+        const shopText =
+`🛒 <b>SHOP CATEGORIES</b> 🛠️
 
-        const shopButtons = [];
-        for (const key in shopDb.products) {
-          shopButtons.push([{ text: shopDb.products[key], callback_data: `panel_${key}` }]);
-        }
-        shopButtons.push([{ text: "🔙 Main Menu", callback_data: "main_menu" }]);
+📱 <b>NON ROOT</b>  |  ⚙️ <b>ROOT</b>
+🍎 <b>IOS</b>       |  💻 <b>PC</b>
+
+<i>Choose a category to browse products:</i>`;
+
+        const categoryButtons = [
+          [{ text: CATEGORIES.nonroot, callback_data: "cat_nonroot" }],
+          [{ text: CATEGORIES.root, callback_data: "cat_root" }],
+          [{ text: CATEGORIES.ios, callback_data: "cat_ios" }],
+          [{ text: CATEGORIES.pc, callback_data: "cat_pc" }],
+          [{ text: "🔙 Main Menu", callback_data: "main_menu" }]
+        ];
 
         await axios.post(`${TELEGRAM_API}/sendMessage`, {
           chat_id: chatId,
           text: shopText,
           parse_mode: "HTML",
-          reply_markup: { inline_keyboard: shopButtons }
+          reply_markup: { inline_keyboard: categoryButtons }
+        });
+      }
+      else if (data.startsWith("cat_")) {
+        const catKey = data.replace("cat_", "");
+        const catLabel = CATEGORIES[catKey] || catKey.toUpperCase();
+        await deletePrevMessage();
+
+        const catText = `${catLabel} 🛠️\n\n<b>Choose a product:</b>`;
+        const productButtons = [];
+
+        for (const key in shopDb.products) {
+          const assignedCat = (shopDb.categories && shopDb.categories[key]) ? shopDb.categories[key] : "nonroot";
+          if (assignedCat === catKey) {
+            productButtons.push([{ text: shopDb.products[key], callback_data: `panel_${key}` }]);
+          }
+        }
+
+        if (productButtons.length === 0) {
+          productButtons.push([{ text: "⚠️ No products in this category yet", callback_data: "shop" }]);
+        }
+
+        productButtons.push([{ text: "🔙 Back to Categories", callback_data: "shop" }]);
+
+        await axios.post(`${TELEGRAM_API}/sendMessage`, {
+          chat_id: chatId,
+          text: catText,
+          parse_mode: "HTML",
+          reply_markup: { inline_keyboard: productButtons }
         });
       }
       else if (data.startsWith("panel_")) {
         const panelKey = data.replace("panel_", "");
-        const panelName = shopDb.products[panelKey] || panelKey.toUpperCase();
+        const panelName = shopDb.products[panelKey] || `${panelKey.toUpperCase()} 🛠️`;
+        const catKey = (shopDb.categories && shopDb.categories[panelKey]) ? shopDb.categories[panelKey] : "nonroot";
+        const catLabel = CATEGORIES[catKey] || catKey.toUpperCase();
 
         await deletePrevMessage();
 
         if (shopDb.maintenance && shopDb.maintenance[panelKey]) {
-          const maintText = `🔴 <b>${panelName}</b>\n\n⚠️ <b>Ye product abhi maintenance mein hai.</b>`;
+          const maintText = `🔴 <b>${panelName}</b>\n📂 Category: <b>${catLabel}</b>\n\n⚠️ <b>Ye product abhi maintenance mein hai.</b>`;
           const maintMarkup = {
             inline_keyboard: [
               [{ text: "🔔 Notify Me", callback_data: `notify_${panelKey}` }],
-              [{ text: "🛍️ Back", callback_data: "shop" }]
+              [{ text: "🔙 Back", callback_data: `cat_${catKey}` }]
             ]
           };
           await axios.post(`${TELEGRAM_API}/sendMessage`, {
@@ -529,7 +625,7 @@ app.post('/webhook', async (req, res) => {
           return;
         }
 
-        let panelText = `⚡ <b>${panelName}</b>\n\n`;
+        let panelText = `⚡ <b>${panelName}</b>\n📂 Category: <b>${catLabel}</b>\n\n`;
         const pLinks = shopDb.links && shopDb.links[panelKey] ? shopDb.links[panelKey] : { apk: "", demo: "" };
 
         if (pLinks.apk) {
@@ -558,7 +654,7 @@ app.post('/webhook', async (req, res) => {
           durationButtons.push([{ text: "▶️ Watch Demo", url: pLinks.demo }]);
         }
 
-        durationButtons.push([{ text: "🔙 Back to Shop", callback_data: "shop" }]);
+        durationButtons.push([{ text: "🔙 Back to Category", callback_data: `cat_${catKey}` }]);
 
         const markup = { inline_keyboard: durationButtons };
         await axios.post(`${TELEGRAM_API}/sendMessage`, {
@@ -923,7 +1019,6 @@ app.post('/webhook', async (req, res) => {
     console.log("Error:", err.message);
   }
 });
-
 async function syncBotCommands() {
   try {
     await axios.post(`${TELEGRAM_API}/setMyCommands`, {
