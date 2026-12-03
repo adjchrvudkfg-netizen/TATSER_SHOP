@@ -36,6 +36,7 @@ const UPI_ID = "9694421148@fam";
 const SUPPORT_CHANNEL = "https://t.me/adityachoudhary5";
 const CURRENCY_RATE = config.CURRENCY_RATE || 84;
 
+// Local JSON file storage path (no MongoDB)
 const dbFilePath = path.join(__dirname, 'shop_db.json');
 let shopDb = {
   products: {
@@ -86,6 +87,9 @@ let shopDb = {
   users: {},
   processedOrders: {}
 };
+// =====================================
+// AUTOMATIC BUTTON COLOR SYSTEM
+// =====================================
 
 axios.interceptors.request.use((request) => {
   try {
@@ -124,6 +128,8 @@ axios.interceptors.request.use((request) => {
 
   return request;
 });
+
+// Load saved data safely with deep merging
 try {
   if (fs.existsSync(dbFilePath)) {
     const raw = fs.readFileSync(dbFilePath, 'utf8');
@@ -145,6 +151,7 @@ try {
   console.log("⚠️ Error loading database, using default:", e.message);
 }
 
+// Save data function with immediate sync
 function saveData() {
   try {
     fs.writeFileSync(dbFilePath, JSON.stringify(shopDb, null, 2), 'utf8');
@@ -152,7 +159,6 @@ function saveData() {
     console.log("❌ Error saving database:", e.message);
   }
 }
-
 function getUser(userId, firstName) {
   if (!shopDb.users[userId]) {
     shopDb.users[userId] = {
@@ -256,9 +262,11 @@ async function updateKeypadMenu(chatId, messageId, user) {
   } catch (e) {}
 }
 
+// Health check route
 app.get('/', (req, res) => {
   res.status(200).send('Bot server is running.');
 });
+// Telegram Webhook Route
 app.post('/webhook', async (req, res) => {
   res.sendStatus(200);
   const update = req.body;
@@ -916,9 +924,23 @@ app.post('/webhook', async (req, res) => {
   }
 });
 
+async function syncBotCommands() {
+  try {
+    await axios.post(`${TELEGRAM_API}/setMyCommands`, {
+      commands: [
+        { command: "start", description: "Start the bot & open main menu" }
+      ]
+    });
+    console.log("✅ Bot command menu set to /start only!");
+  } catch (e) {
+    console.log("⚠️ Failed to set commands:", e.message);
+  }
+}
+
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, async () => {
   console.log(`Bot running on port ${PORT}`);
+  await syncBotCommands();
   const renderUrl = process.env.RENDER_EXTERNAL_URL;
   if (renderUrl) {
     try {
