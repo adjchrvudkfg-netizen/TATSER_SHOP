@@ -9,15 +9,34 @@ app.use(express.json());
 
 const TOKEN = config.TELEGRAM_BOT_TOKEN;
 const TELEGRAM_API = `https://api.telegram.org/bot${TOKEN}`;
-const ADMIN_ID = 8805135936;
+
+// Do admins ki list: pehla pehle wala admin, dusra naya admin ID (numeric)
+const ADMIN_IDS = [
+  8805135936,
+  Number(process.env.SECOND_ADMIN_ID || config.SECOND_ADMIN_ID || 0)
+].filter((id) => Number.isInteger(id) && id > 0);
+
+function isAdmin(userId) {
+  return ADMIN_IDS.includes(Number(userId));
+}
+
+async function notifyAdmins(payloadBuilder) {
+  for (const adminId of ADMIN_IDS) {
+    try {
+      const payload = typeof payloadBuilder === 'function' ? payloadBuilder(adminId) : payloadBuilder;
+      await axios.post(`${TELEGRAM_API}/sendMessage`, {
+        chat_id: adminId,
+        ...payload
+      });
+    } catch (e) {}
+  }
+}
+
 const UPI_ID = "9694421148@fam";
 const SUPPORT_CHANNEL = "https://t.me/adityachoudhary5";
 const CURRENCY_RATE = config.CURRENCY_RATE || 84;
 
-// Local JSON file storage path (no MongoDB)
 const dbFilePath = path.join(__dirname, 'shop_db.json');
-
-// Default Database Structure
 let shopDb = {
   products: {
     drake: "🔥 Drake Panel",
@@ -68,10 +87,6 @@ let shopDb = {
   processedOrders: {}
 };
 
-// =====================================
-// AUTOMATIC BUTTON COLOR SYSTEM
-// =====================================
-
 axios.interceptors.request.use((request) => {
   try {
     const data = request.data;
@@ -109,8 +124,6 @@ axios.interceptors.request.use((request) => {
 
   return request;
 });
-
-// Load saved data safely with deep merging
 try {
   if (fs.existsSync(dbFilePath)) {
     const raw = fs.readFileSync(dbFilePath, 'utf8');
@@ -132,7 +145,6 @@ try {
   console.log("⚠️ Error loading database, using default:", e.message);
 }
 
-// Save data function with immediate sync
 function saveData() {
   try {
     fs.writeFileSync(dbFilePath, JSON.stringify(shopDb, null, 2), 'utf8');
@@ -244,12 +256,9 @@ async function updateKeypadMenu(chatId, messageId, user) {
   } catch (e) {}
 }
 
-// Health check route
 app.get('/', (req, res) => {
   res.status(200).send('Bot server is running.');
 });
-
-// Telegram Webhook Route
 app.post('/webhook', async (req, res) => {
   res.sendStatus(200);
   const update = req.body;
@@ -271,7 +280,7 @@ app.post('/webhook', async (req, res) => {
         });
       }
       else if (text.startsWith('/setlinks')) {
-        if (from.id !== ADMIN_ID) return;
+        if (!isAdmin(from.id)) return;
         const parts = text.split(" ");
         if (parts.length < 4) {
           await axios.post(`${TELEGRAM_API}/sendMessage`, {
@@ -296,7 +305,7 @@ app.post('/webhook', async (req, res) => {
         });
       }
       else if (text.startsWith('/addproduct')) {
-        if (from.id !== ADMIN_ID) return;
+        if (!isAdmin(from.id)) return;
         const parts = text.split(" ");
         if (parts.length < 3) return;
         const productKey = parts[1].toLowerCase();
@@ -316,7 +325,7 @@ app.post('/webhook', async (req, res) => {
         });
       }
       else if (text.startsWith('/removeproduct')) {
-        if (from.id !== ADMIN_ID) return;
+        if (!isAdmin(from.id)) return;
         const parts = text.split(" ");
         if (parts.length < 2) return;
         const productKey = parts[1].toLowerCase();
@@ -334,7 +343,7 @@ app.post('/webhook', async (req, res) => {
         });
       }
       else if (text.startsWith('/addbulk')) {
-        if (from.id !== ADMIN_ID) return;
+        if (!isAdmin(from.id)) return;
         const lines = text.split('\n');
         const firstLineParts = lines[0].split(' ');
         if (firstLineParts.length < 3) return;
@@ -365,7 +374,7 @@ app.post('/webhook', async (req, res) => {
         });
       }
       else if (text.startsWith('/addkey')) {
-        if (from.id !== ADMIN_ID) return;
+        if (!isAdmin(from.id)) return;
         const parts = text.split(" ");
         if (parts.length < 4) return;
         const panel = parts[1].toLowerCase();
@@ -391,7 +400,7 @@ app.post('/webhook', async (req, res) => {
         });
       }
       else if (text.startsWith('/addprice')) {
-        if (from.id !== ADMIN_ID) return;
+        if (!isAdmin(from.id)) return;
         const parts = text.split(" ");
         if (parts.length < 4) return;
         const panel = parts[1].toLowerCase();
@@ -408,7 +417,7 @@ app.post('/webhook', async (req, res) => {
         });
       }
       else if (text.startsWith('/maintenance')) {
-        if (from.id !== ADMIN_ID) return;
+        if (!isAdmin(from.id)) return;
         const parts = text.split(" ");
         if (parts.length < 2) return;
         const productKey = parts[1].toLowerCase();
@@ -423,7 +432,7 @@ app.post('/webhook', async (req, res) => {
         });
       }
       else if (text.startsWith('/addupdate')) {
-        if (from.id !== ADMIN_ID) return;
+        if (!isAdmin(from.id)) return;
         const updateMsg = text.replace('/addupdate', '').trim();
         for (const uid in shopDb.users) {
           try {
@@ -437,7 +446,7 @@ app.post('/webhook', async (req, res) => {
         await axios.post(`${TELEGRAM_API}/sendMessage`, { chat_id: chatId, text: "✅ Broadcast sent!" });
       }
       else if (text === '/stock') {
-        if (from.id !== ADMIN_ID) return;
+        if (!isAdmin(from.id)) return;
         let stockText = `📊 <b>CURRENT STOCK STATUS</b>\n\n`;
         for (const p in shopDb.stock) {
           stockText += `🔥 <b>${p.toUpperCase()}</b> ${shopDb.maintenance[p] ? "(⚠️ MAINTENANCE)" : ""}:\n`;
@@ -788,8 +797,7 @@ app.post('/webhook', async (req, res) => {
           text: "⏳ Checking payment...",
           show_alert: true
         });
-        await axios.post(`${TELEGRAM_API}/sendMessage`, {
-          chat_id: ADMIN_ID,
+        await notifyAdmins(() => ({
           text: `🔔 <b>NEW PAYMENT</b>\nUser: ${user.name} (<code>${user.id}</code>)\nProduct: ${parts[3].toUpperCase()} (${parts[4]})\nOrder ID: <code>${parts[2]}</code>\nAmount: ₹${parts[5]}`,
           parse_mode: "HTML",
           reply_markup: {
@@ -798,7 +806,7 @@ app.post('/webhook', async (req, res) => {
               { text: "❌ Reject", callback_data: `reject_${user.id}_${parts[2]}` }
             ]]
           }
-        }).catch(() => {});
+        }));
       }
       else if (data.startsWith("check_dep_")) {
         const parts = data.split("_");
@@ -807,8 +815,7 @@ app.post('/webhook', async (req, res) => {
           text: "⏳ Checking deposit...",
           show_alert: true
         });
-        await axios.post(`${TELEGRAM_API}/sendMessage`, {
-          chat_id: ADMIN_ID,
+        await notifyAdmins(() => ({
           text: `🔔 <b>NEW DEPOSIT</b>\nUser: ${user.name} (<code>${user.id}</code>)\nOrder ID: <code>${parts[2]}</code>\nAmount: ₹${parts[3]}`,
           parse_mode: "HTML",
           reply_markup: {
@@ -817,9 +824,10 @@ app.post('/webhook', async (req, res) => {
               { text: "❌ Reject", callback_data: `reject_${user.id}_${parts[2]}` }
             ]]
           }
-        }).catch(() => {});
+        }));
       }
       else if (data.startsWith("approve_prod_")) {
+        if (!isAdmin(from.id)) return;
         const parts = data.split("_");
         if (shopDb.processedOrders[parts[6]]) return;
         shopDb.processedOrders[parts[6]] = true;
@@ -854,6 +862,7 @@ app.post('/webhook', async (req, res) => {
         }).catch(() => {});
       }
       else if (data.startsWith("approve_dep_")) {
+        if (!isAdmin(from.id)) return;
         const parts = data.split("_");
         const targetUserId = parts[2];
         const amount = parseFloat(parts[3]);
@@ -881,6 +890,7 @@ app.post('/webhook', async (req, res) => {
         }).catch(() => {});
       }
       else if (data.startsWith("reject_")) {
+        if (!isAdmin(from.id)) return;
         const parts = data.split("_");
         const targetUserId = parts[1];
         const orderId = parts[2];
