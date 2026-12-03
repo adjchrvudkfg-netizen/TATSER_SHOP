@@ -42,7 +42,6 @@ const CATEGORIES = {
   ios: "🍎 IOS",
   pc: "💻 PC"
 };
-
 // Local JSON file storage path (no MongoDB)
 const dbFilePath = path.join(__dirname, 'shop_db.json');
 let shopDb = {
@@ -56,12 +55,12 @@ let shopDb = {
     xreg: "nonroot"
   },
   products: {
-    drake: "🔥 Drake Panel 🛠️",
-    myth: "⚡ Myth Mod 🛠️",
-    primehook: "🍏 PRIME HOOK 🛠️",
+    drake: "🔥 Drake Panel",
+    myth: "⚡ Myth Mod",
+    primehook: "🍏 PRIME HOOK",
     phantom: "☠️ PHANTOM Android+ IOS 🔴",
-    aimhack: "🎯 AIM HACK 🛠️",
-    dripclient: "👾 DRIP CLIENT APK MOD 🛠️",
+    aimhack: "🎯 AIM HACK",
+    dripclient: "👾 DRIP CLIENT APK MOD",
     xreg: "🎴 X - REG FF { MAIN ID SAFE } 🔴"
   },
   maintenance: {
@@ -178,6 +177,15 @@ function saveData() {
     console.log("❌ Error saving database:", e.message);
   }
 }
+
+function getProductLabel(productKey, withMaintenanceHammer = false) {
+  const baseName = (shopDb.products && shopDb.products[productKey])
+    ? shopDb.products[productKey]
+    : productKey.toUpperCase();
+  const cleanName = baseName.replace(/\s*🛠️\s*/g, "").trim();
+  const isMaint = Boolean(shopDb.maintenance && shopDb.maintenance[productKey]);
+  return (withMaintenanceHammer && isMaint) ? `${cleanName} 🛠️` : cleanName;
+}
 function getUser(userId, firstName) {
   if (!shopDb.users[userId]) {
     shopDb.users[userId] = {
@@ -200,7 +208,7 @@ function getMainMenuMarkup(user) {
   const usdBal = (user.balance / CURRENCY_RATE).toFixed(2);
 
   const welcomeText =
-`🌸 - <b>TATSER PANEL SHOP</b> - 🌸 🛠️
+`🌸 - <b>TATSER PANEL SHOP</b> - 🌸
 
 👤 Hello, <code>${user.name}</code> !
 
@@ -332,26 +340,50 @@ app.post('/webhook', async (req, res) => {
           parse_mode: "HTML"
         });
       }
-      else if (text.startsWith('/setcat')) {
+      else if (
+        text.startsWith('/nonrootproduct') ||
+        text.startsWith('/rootproduct') ||
+        text.startsWith('/iosproduct') ||
+        text.startsWith('/pcproduct')
+      ) {
         if (!isAdmin(from.id)) return;
-        const parts = text.split(" ");
-        const catKey = (parts[2] || "").toLowerCase();
-        if (parts.length < 3 || !CATEGORIES[catKey]) {
+
+        const parts = text.trim().split(/\s+/);
+        const cmd = parts[0].toLowerCase();
+        const productKey = (parts[1] || "").toLowerCase();
+        const productDisplayName = parts.slice(2).join(" ").trim();
+
+        const catMap = {
+          '/nonrootproduct': 'nonroot',
+          '/rootproduct': 'root',
+          '/iosproduct': 'ios',
+          '/pcproduct': 'pc'
+        };
+        const catKey = catMap[cmd];
+
+        if (!productKey || !productDisplayName) {
           await axios.post(`${TELEGRAM_API}/sendMessage`, {
             chat_id: chatId,
-            text: "⚠️ Use: <code>/setcat productKey nonroot|root|ios|pc</code>",
+            text: `⚠️ Use: <code>${cmd} key Product Name</code>\nExample: <code>${cmd} aimhack AIM HACK</code>`,
             parse_mode: "HTML"
           });
           return;
         }
-        const productKey = parts[1].toLowerCase();
+
+        const cleanName = productDisplayName.replace(/\s*🛠️\s*/g, "").trim();
+
+        shopDb.products[productKey] = cleanName;
         if (!shopDb.categories) shopDb.categories = {};
         shopDb.categories[productKey] = catKey;
+        if (shopDb.maintenance[productKey] === undefined) shopDb.maintenance[productKey] = false;
+        if (!shopDb.stock[productKey]) shopDb.stock[productKey] = { "1h": [], "3h": [], "6h": [] };
+        if (!shopDb.prices[productKey]) shopDb.prices[productKey] = { "1h": 10, "3h": 30, "6h": 60 };
+        if (!shopDb.links[productKey]) shopDb.links[productKey] = { apk: "", demo: "" };
         saveData();
 
         await axios.post(`${TELEGRAM_API}/sendMessage`, {
           chat_id: chatId,
-          text: `✅ Category for <code>${productKey}</code> set to <b>${CATEGORIES[catKey]}</b>!`,
+          text: `✅ <b>Product Added!</b>\n📂 Category: <b>${CATEGORIES[catKey]}</b>\n🆔 Key: <code>${productKey}</code>\n🏷️ Name: <b>${cleanName}</b>`,
           parse_mode: "HTML"
         });
       }
@@ -369,7 +401,7 @@ app.post('/webhook', async (req, res) => {
         }
         if (nameParts.length === 0) return;
 
-        const productDisplayName = nameParts.join(" ");
+        const productDisplayName = nameParts.join(" ").replace(/\s*🛠️\s*/g, "").trim();
 
         shopDb.products[productKey] = productDisplayName;
         if (!shopDb.categories) shopDb.categories = {};
@@ -415,7 +447,7 @@ app.post('/webhook', async (req, res) => {
         const duration = firstLineParts[2].toLowerCase();
 
         if (!shopDb.products[panel]) {
-          shopDb.products[panel] = `${panel.toUpperCase()} 🛠️`;
+          shopDb.products[panel] = panel.toUpperCase();
           if (!shopDb.categories) shopDb.categories = {};
           if (!shopDb.categories[panel]) shopDb.categories[panel] = "nonroot";
           if (shopDb.maintenance[panel] === undefined) shopDb.maintenance[panel] = false;
@@ -447,7 +479,7 @@ app.post('/webhook', async (req, res) => {
         const newKey = parts.slice(3).join(" ");
 
         if (!shopDb.products[panel]) {
-          shopDb.products[panel] = `${panel.toUpperCase()} 🛠️`;
+          shopDb.products[panel] = panel.toUpperCase();
           if (!shopDb.categories) shopDb.categories = {};
           if (!shopDb.categories[panel]) shopDb.categories[panel] = "nonroot";
           if (shopDb.maintenance[panel] === undefined) shopDb.maintenance[panel] = false;
@@ -550,7 +582,7 @@ app.post('/webhook', async (req, res) => {
       else if (data === "shop") {
         await deletePrevMessage();
         const shopText =
-`🛒 <b>SHOP CATEGORIES</b> 🛠️
+`🛒 <b>SHOP CATEGORIES</b>
 
 📱 <b>NON ROOT</b>  |  ⚙️ <b>ROOT</b>
 🍎 <b>IOS</b>       |  💻 <b>PC</b>
@@ -577,13 +609,13 @@ app.post('/webhook', async (req, res) => {
         const catLabel = CATEGORIES[catKey] || catKey.toUpperCase();
         await deletePrevMessage();
 
-        const catText = `${catLabel} 🛠️\n\n<b>Choose a product:</b>`;
+        const catText = `${catLabel}\n\n<b>Choose a product:</b>`;
         const productButtons = [];
 
         for (const key in shopDb.products) {
           const assignedCat = (shopDb.categories && shopDb.categories[key]) ? shopDb.categories[key] : "nonroot";
           if (assignedCat === catKey) {
-            productButtons.push([{ text: shopDb.products[key], callback_data: `panel_${key}` }]);
+            productButtons.push([{ text: getProductLabel(key, true), callback_data: `panel_${key}` }]);
           }
         }
 
@@ -602,7 +634,7 @@ app.post('/webhook', async (req, res) => {
       }
       else if (data.startsWith("panel_")) {
         const panelKey = data.replace("panel_", "");
-        const panelName = shopDb.products[panelKey] || `${panelKey.toUpperCase()} 🛠️`;
+        const panelName = getProductLabel(panelKey, true);
         const catKey = (shopDb.categories && shopDb.categories[panelKey]) ? shopDb.categories[panelKey] : "nonroot";
         const catLabel = CATEGORIES[catKey] || catKey.toUpperCase();
 
