@@ -33,7 +33,7 @@ async function notifyAdmins(payloadBuilder) {
 }
 const UPI_ID = "9694421148@fam";
 const SUPPORT_CHANNEL = "https://t.me/adityachoudhary5";
-const WEBSITE_URL = process.env.WEBSITE_URL || config.WEBSITE_URL || "https://example.com";
+const WEBSITE_URL = process.env.WEBSITE_URL || config.WEBSITE_URL ||"https://website-22c4.onrender.com";
 const CURRENCY_RATE = config.CURRENCY_RATE || 84;
 
 const CATEGORIES = {
