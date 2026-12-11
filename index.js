@@ -9,7 +9,6 @@ app.use(express.json());
 
 const TOKEN = config.TELEGRAM_BOT_TOKEN;
 const TELEGRAM_API = `https://api.telegram.org/bot${TOKEN}`;
-
 // Do admins ki list: pehla pehle wala admin, dusra naya admin ID (numeric)
 const ADMIN_IDS = [
   8805135936,
@@ -33,7 +32,7 @@ async function notifyAdmins(payloadBuilder) {
 }
 const UPI_ID = "9694421148@fam";
 const SUPPORT_CHANNEL = "https://t.me/adityachoudhary5";
-const WEBSITE_URL = process.env.WEBSITE_URL || config.WEBSITE_URL ||"https://website-22c4.onrender.com";
+const WEBSITE_URL = process.env.WEBSITE_URL || config.WEBSITE_URL || "https://website-22c4.onrender.com";
 const CURRENCY_RATE = config.CURRENCY_RATE || 84;
 
 const CATEGORIES = {
@@ -42,6 +41,14 @@ const CATEGORIES = {
   ios: "🍎 IOS",
   pc: "💻 PC"
 };
+
+const CATEGORY_REMOVE_COMMANDS = {
+  '/removenonroot': 'nonroot',
+  '/removeroot': 'root',
+  '/removeios': 'ios',
+  '/removepc': 'pc'
+};
+
 // Local JSON file storage path (no MongoDB)
 const dbFilePath = path.join(__dirname, 'shop_db.json');
 let shopDb = {
@@ -145,7 +152,6 @@ axios.interceptors.request.use((request) => {
 
   return request;
 });
-
 // Load saved data safely with deep merging
 try {
   if (fs.existsSync(dbFilePath)) {
@@ -178,6 +184,19 @@ function saveData() {
   }
 }
 
+function removeProductByKey(productKey) {
+  const key = (productKey || "").toLowerCase().trim();
+  if (!key) return false;
+  const existed = Boolean(shopDb.products && shopDb.products[key]);
+  delete shopDb.products[key];
+  if (shopDb.categories) delete shopDb.categories[key];
+  if (shopDb.maintenance) delete shopDb.maintenance[key];
+  if (shopDb.prices) delete shopDb.prices[key];
+  if (shopDb.stock) delete shopDb.stock[key];
+  if (shopDb.links) delete shopDb.links[key];
+  saveData();
+  return existed;
+}
 function getProductLabel(productKey, withMaintenanceHammer = false) {
   const baseName = (shopDb.products && shopDb.products[productKey])
     ? shopDb.products[productKey]
@@ -186,6 +205,7 @@ function getProductLabel(productKey, withMaintenanceHammer = false) {
   const isMaint = Boolean(shopDb.maintenance && shopDb.maintenance[productKey]);
   return (withMaintenanceHammer && isMaint) ? `${cleanName} 🛠️` : cleanName;
 }
+
 function getUser(userId, firstName) {
   if (!shopDb.users[userId]) {
     shopDb.users[userId] = {
@@ -305,6 +325,7 @@ app.post('/webhook', async (req, res) => {
       const text = update.message.text || "";
       const from = update.message.from;
       const user = getUser(from.id, from.first_name);
+      const firstWord = (text.trim().split(/\s+/)[0] || "").toLowerCase();
 
       if (text.startsWith('/start')) {
         const menu = getMainMenuMarkup(user);
@@ -341,15 +362,14 @@ app.post('/webhook', async (req, res) => {
         });
       }
       else if (
-        text.startsWith('/nonrootproduct') ||
-        text.startsWith('/rootproduct') ||
-        text.startsWith('/iosproduct') ||
-        text.startsWith('/pcproduct')
+        firstWord === '/nonrootproduct' ||
+        firstWord === '/rootproduct' ||
+        firstWord === '/iosproduct' ||
+        firstWord === '/pcproduct'
       ) {
         if (!isAdmin(from.id)) return;
 
         const parts = text.trim().split(/\s+/);
-        const cmd = parts[0].toLowerCase();
         const productKey = (parts[1] || "").toLowerCase();
         const productDisplayName = parts.slice(2).join(" ").trim();
 
@@ -359,12 +379,12 @@ app.post('/webhook', async (req, res) => {
           '/iosproduct': 'ios',
           '/pcproduct': 'pc'
         };
-        const catKey = catMap[cmd];
+        const catKey = catMap[firstWord];
 
         if (!productKey || !productDisplayName) {
           await axios.post(`${TELEGRAM_API}/sendMessage`, {
             chat_id: chatId,
-            text: `⚠️ Use: <code>${cmd} key Product Name</code>\nExample: <code>${cmd} aimhack AIM HACK</code>`,
+            text: `⚠️ Use: <code>${firstWord} key Product Name</code>\nExample: <code>${firstWord} aimhack AIM HACK</code>`,
             parse_mode: "HTML"
           });
           return;
@@ -384,6 +404,52 @@ app.post('/webhook', async (req, res) => {
         await axios.post(`${TELEGRAM_API}/sendMessage`, {
           chat_id: chatId,
           text: `✅ <b>Product Added!</b>\n📂 Category: <b>${CATEGORIES[catKey]}</b>\n🆔 Key: <code>${productKey}</code>\n🏷️ Name: <b>${cleanName}</b>`,
+          parse_mode: "HTML"
+        });
+      }
+      else if (CATEGORY_REMOVE_COMMANDS[firstWord]) {
+        if (!isAdmin(from.id)) return;
+
+        const expectedCat = CATEGORY_REMOVE_COMMANDS[firstWord];
+        const parts = text.trim().split(/\s+/);
+        const productKey = (parts[1] || "").toLowerCase();
+
+        if (!productKey) {
+          await axios.post(`${TELEGRAM_API}/sendMessage`, {
+            chat_id: chatId,
+            text: `⚠️ Use: <code>${firstWord} key</code>\nExample: <code>${firstWord} drake</code>`,
+            parse_mode: "HTML"
+          });
+          return;
+        }
+
+        const currentCat = (shopDb.categories && shopDb.categories[productKey])
+          ? shopDb.categories[productKey]
+          : "nonroot";
+
+        if (!shopDb.products[productKey]) {
+          await axios.post(`${TELEGRAM_API}/sendMessage`, {
+            chat_id: chatId,
+            text: `⚠️ Product <code>${productKey}</code> not found!`,
+            parse_mode: "HTML"
+          });
+          return;
+        }
+
+        if (currentCat !== expectedCat) {
+          await axios.post(`${TELEGRAM_API}/sendMessage`, {
+            chat_id: chatId,
+            text: `⚠️ Product <code>${productKey}</code> is in <b>${CATEGORIES[currentCat] || currentCat}</b>, not <b>${CATEGORIES[expectedCat]}</b>.`,
+            parse_mode: "HTML"
+          });
+          return;
+        }
+
+        removeProductByKey(productKey);
+
+        await axios.post(`${TELEGRAM_API}/sendMessage`, {
+          chat_id: chatId,
+          text: `🗑️ Removed <code>${productKey}</code> from <b>${CATEGORIES[expectedCat]}</b>!`,
           parse_mode: "HTML"
         });
       }
@@ -420,16 +486,17 @@ app.post('/webhook', async (req, res) => {
       }
       else if (text.startsWith('/removeproduct')) {
         if (!isAdmin(from.id)) return;
-        const parts = text.split(" ");
-        if (parts.length < 2) return;
+        const parts = text.trim().split(/\s+/);
+        if (parts.length < 2) {
+          await axios.post(`${TELEGRAM_API}/sendMessage`, {
+            chat_id: chatId,
+            text: "⚠️ Use: <code>/removeproduct key</code>",
+            parse_mode: "HTML"
+          });
+          return;
+        }
         const productKey = parts[1].toLowerCase();
-        delete shopDb.products[productKey];
-        if (shopDb.categories) delete shopDb.categories[productKey];
-        delete shopDb.maintenance[productKey];
-        delete shopDb.prices[productKey];
-        delete shopDb.stock[productKey];
-        delete shopDb.links[productKey];
-        saveData();
+        removeProductByKey(productKey);
 
         await axios.post(`${TELEGRAM_API}/sendMessage`, {
           chat_id: chatId,
@@ -569,6 +636,7 @@ app.post('/webhook', async (req, res) => {
           await axios.post(`${TELEGRAM_API}/deleteMessage`, { chat_id: chatId, message_id: messageId });
         } catch (e) {}
       };
+
       if (data === "main_menu") {
         await deletePrevMessage();
         const menu = getMainMenuMarkup(user);
