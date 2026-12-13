@@ -9,12 +9,11 @@ app.use(express.json());
 
 const TOKEN = config.TELEGRAM_BOT_TOKEN;
 const TELEGRAM_API = `https://api.telegram.org/bot${TOKEN}`;
-// Do admins ki list: pehla pehle wala admin, dusra naya admin ID (numeric)
+const SHOP_BOT_URL = process.env.SHOP_BOT_URL || config.SHOP_BOT_URL || "https://t.me/T4TSAR_NEW_SHOP_BOT";
 const ADMIN_IDS = [
   8805135936,
   Number(process.env.SECOND_ADMIN_ID || config.SECOND_ADMIN_ID || 0)
 ].filter((id) => Number.isInteger(id) && id > 0);
-
 function isAdmin(userId) {
   return ADMIN_IDS.includes(Number(userId));
 }
@@ -30,11 +29,11 @@ async function notifyAdmins(payloadBuilder) {
     } catch (e) {}
   }
 }
+
 const UPI_ID = "9694421148@fam";
 const SUPPORT_CHANNEL = "https://t.me/adityachoudhary5";
 const WEBSITE_URL = process.env.WEBSITE_URL || config.WEBSITE_URL || "https://website-22c4.onrender.com";
 const CURRENCY_RATE = config.CURRENCY_RATE || 84;
-
 const CATEGORIES = {
   nonroot: "📱 NON ROOT",
   root: "⚙️ ROOT",
@@ -49,7 +48,6 @@ const CATEGORY_REMOVE_COMMANDS = {
   '/removepc': 'pc'
 };
 
-// Local JSON file storage path (no MongoDB)
 const dbFilePath = path.join(__dirname, 'shop_db.json');
 let shopDb = {
   categories: {
@@ -107,7 +105,8 @@ let shopDb = {
     xreg: { "1h": [], "3h": [], "6h": [] }
   },
   users: {},
-  processedOrders: {}
+  processedOrders: {},
+  publishedPosts: {}
 };
 // =====================================
 // AUTOMATIC BUTTON COLOR SYSTEM
@@ -138,7 +137,7 @@ axios.interceptors.request.use((request) => {
               if (shopDb.maintenance[productKey] === true) {
                 style = "danger";
               }
-            } else if (callback.startsWith("notify_")) {
+            } else if (callback.startsWith("notify_") || callback.startsWith("adminpost_cancel")) {
               style = "danger";
             }
 
@@ -152,7 +151,7 @@ axios.interceptors.request.use((request) => {
 
   return request;
 });
-// Load saved data safely with deep merging
+
 try {
   if (fs.existsSync(dbFilePath)) {
     const raw = fs.readFileSync(dbFilePath, 'utf8');
@@ -166,6 +165,7 @@ try {
       if (parsed.stock) shopDb.stock = { ...shopDb.stock, ...parsed.stock };
       if (parsed.users) shopDb.users = parsed.users;
       if (parsed.processedOrders) shopDb.processedOrders = parsed.processedOrders;
+      if (parsed.publishedPosts) shopDb.publishedPosts = parsed.publishedPosts;
       console.log("✅ Database loaded successfully from shop_db.json!");
     }
   } else {
@@ -175,7 +175,6 @@ try {
   console.log("⚠️ Error loading database, using default:", e.message);
 }
 
-// Save data function with immediate sync
 function saveData() {
   try {
     fs.writeFileSync(dbFilePath, JSON.stringify(shopDb, null, 2), 'utf8');
@@ -183,7 +182,210 @@ function saveData() {
     console.log("❌ Error saving database:", e.message);
   }
 }
+const adminPostSessions = new Map();
 
+function escapeHtml(str = "") {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function isValidUrl(val = "") {
+  return /^https?:\/\/\S+$/i.test(String(val).trim());
+}
+
+function formatLinkLine(label, rawVal) {
+  const clean = String(rawVal || "").trim();
+  if (!clean || clean.toLowerCase() === "skip" || clean === "-") return null;
+  if (isValidUrl(clean)) {
+    return `» <a href="${clean}">${escapeHtml(label)}</a>`;
+  }
+  return `» <code>${escapeHtml(clean)}</code>`;
+}
+
+function buildAdminCardText(draft) {
+  const lines = [];
+  if (draft.title) {
+    lines.push(`<b>${escapeHtml(draft.title)}</b>`);
+    lines.push("──────────────────────");
+  }
+  if (draft.body) {
+    lines.push(escapeHtml(draft.body));
+  }
+  const passLine = formatLinkLine("CLICK HERE", draft.passwordLink);
+  if (passLine) {
+    lines.push("", "<b>PASSWORD / GUIDE</b>", passLine);
+  }
+  const setupLine = formatLinkLine("SETUP VIDEO", draft.setupLink);
+  if (setupLine) {
+    lines.push("", "<b>HOW TO APPLY IN GAME</b> ✅", setupLine);
+  }
+  const dlLine = formatLinkLine("CLICK HERE", draft.downloadLink);
+  if (dlLine) {
+    lines.push("", "<b>DOWNLOAD LINK</b> ▼", dlLine);
+  }
+  if (draft.footer) {
+    lines.push("", escapeHtml(draft.footer));
+  }
+  return lines.join("\n").trim() || "<b>UPDATE POST</b>";
+}
+
+function buildAdminCardButtons(draft) {
+  const shopUrl = isValidUrl(draft.shopBotUrl) ? draft.shopBotUrl.trim() : SHOP_BOT_URL;
+  const webUrl = isValidUrl(draft.websiteUrl) ? draft.websiteUrl.trim() : WEBSITE_URL;
+  return {
+    inline_keyboard: [
+      [{ text: "🛍 BUY FROM SHOP BOT", url: shopUrl }],
+      [{ text: "🌐 BUY FROM WEBSITE", url: webUrl }]
+    ]
+  };
+}
+async function sendAdminCardPayload(chatId, draft, extraBody = {}) {
+  const caption = buildAdminCardText(draft);
+  const reply_markup = buildAdminCardButtons(draft);
+
+  if (draft.mediaType === "photo" && draft.mediaId) {
+    return axios.post(`${TELEGRAM_API}/sendPhoto`, {
+      chat_id: chatId,
+      photo: draft.mediaId,
+      caption,
+      parse_mode: "HTML",
+      reply_markup,
+      ...extraBody
+    });
+  }
+  if (draft.mediaType === "video" && draft.mediaId) {
+    return axios.post(`${TELEGRAM_API}/sendVideo`, {
+      chat_id: chatId,
+      video: draft.mediaId,
+      caption,
+      parse_mode: "HTML",
+      reply_markup,
+      ...extraBody
+    });
+  }
+  return axios.post(`${TELEGRAM_API}/sendMessage`, {
+    chat_id: chatId,
+    text: caption,
+    parse_mode: "HTML",
+    reply_markup,
+    disable_web_page_preview: true,
+    ...extraBody
+  });
+}
+
+async function editExistingBotMessage(targetChatId, targetMessageId, draft) {
+  const textOrCaption = buildAdminCardText(draft);
+  const reply_markup = buildAdminCardButtons(draft);
+
+  if (draft.hasMedia) {
+    await axios.post(`${TELEGRAM_API}/editMessageCaption`, {
+      chat_id: targetChatId,
+      message_id: Number(targetMessageId),
+      caption: textOrCaption,
+      parse_mode: "HTML",
+      reply_markup
+    });
+  } else {
+    await axios.post(`${TELEGRAM_API}/editMessageText`, {
+      chat_id: targetChatId,
+      message_id: Number(targetMessageId),
+      text: textOrCaption,
+      parse_mode: "HTML",
+      reply_markup,
+      disable_web_page_preview: true
+    });
+  }
+}
+async function promptNextAdminField(chatId, session) {
+  const prompts = {
+    title: "📝 <b>Step 1/6 — Title</b> bhejein (ya <code>skip</code> likhein):",
+    body: "📄 <b>Step 2/6 — Main Message / Status</b> bhejein (ya <code>skip</code> likhein):",
+    passwordLink: "🔐 <b>Step 3/6 — Password / Guide URL</b> bhejein (ya <code>skip</code> likhein):",
+    setupLink: "🎬 <b>Step 4/6 — Setup Video URL</b> bhejein (ya <code>skip</code> likhein):",
+    downloadLink: "📥 <b>Step 5/6 — Download URL</b> bhejein (ya <code>skip</code> likhein):",
+    footer: "🏷️ <b>Step 6/6 — Footer Note</b> bhejein (ya <code>skip</code> likhein):"
+  };
+  await axios.post(`${TELEGRAM_API}/sendMessage`, {
+    chat_id: chatId,
+    text: prompts[session.step] || "Preview taiyaar hai.",
+    parse_mode: "HTML",
+    reply_markup: {
+      inline_keyboard: [[{ text: "❌ Cancel", callback_data: "adminpost_cancel" }]]
+    }
+  });
+}
+
+async function showAdminPreview(chatId, session) {
+  await sendAdminCardPayload(chatId, session.draft);
+  const infoText = session.mode === "edit"
+    ? `✏️ <b>Edit Preview Ready</b>\nTarget: <code>${session.targetChatId}</code> / <code>${session.targetMessageId}</code>`
+    : `👀 <b>Post Preview Ready</b>\nTarget Chat: <code>${session.targetChatId}</code>`;
+
+  const actionRow = session.mode === "edit"
+    ? [{ text: "💾 Save / Update Message", callback_data: "adminpost_save_edit" }]
+    : [
+        { text: "📤 Send to Target", callback_data: "adminpost_send_target" },
+        { text: "📣 Broadcast All", callback_data: "adminpost_broadcast" }
+      ];
+
+  await axios.post(`${TELEGRAM_API}/sendMessage`, {
+    chat_id: chatId,
+    text: infoText,
+    parse_mode: "HTML",
+    reply_markup: {
+      inline_keyboard: [
+        actionRow,
+        [{ text: "❌ Cancel", callback_data: "adminpost_cancel" }]
+      ]
+    }
+  });
+}
+async function handleAdminSessionInput(msg, session) {
+  const chatId = msg.chat.id;
+  const rawText = (msg.text || msg.caption || "").trim();
+  const val = rawText.toLowerCase() === "skip" ? "" : rawText;
+
+  if (msg.photo && msg.photo.length > 0 && !session.draft.mediaId) {
+    session.draft.mediaType = "photo";
+    session.draft.mediaId = msg.photo[msg.photo.length - 1].file_id;
+  } else if (msg.video && !session.draft.mediaId) {
+    session.draft.mediaType = "video";
+    session.draft.mediaId = msg.video.file_id;
+  }
+
+  if (session.step === "title") {
+    session.draft.title = val;
+    session.step = "body";
+    return promptNextAdminField(chatId, session);
+  }
+  if (session.step === "body") {
+    session.draft.body = val;
+    session.step = "passwordLink";
+    return promptNextAdminField(chatId, session);
+  }
+  if (session.step === "passwordLink") {
+    session.draft.passwordLink = val;
+    session.step = "setupLink";
+    return promptNextAdminField(chatId, session);
+  }
+  if (session.step === "setupLink") {
+    session.draft.setupLink = val;
+    session.step = "downloadLink";
+    return promptNextAdminField(chatId, session);
+  }
+  if (session.step === "downloadLink") {
+    session.draft.downloadLink = val;
+    session.step = "footer";
+    return promptNextAdminField(chatId, session);
+  }
+  if (session.step === "footer") {
+    session.draft.footer = val;
+    session.step = "preview";
+    return showAdminPreview(chatId, session);
+  }
+}
 function removeProductByKey(productKey) {
   const key = (productKey || "").toLowerCase().trim();
   if (!key) return false;
@@ -197,6 +399,7 @@ function removeProductByKey(productKey) {
   saveData();
   return existed;
 }
+
 function getProductLabel(productKey, withMaintenanceHammer = false) {
   const baseName = (shopDb.products && shopDb.products[productKey])
     ? shopDb.products[productKey]
@@ -223,7 +426,6 @@ function getUser(userId, firstName) {
   }
   return shopDb.users[userId];
 }
-
 function getMainMenuMarkup(user) {
   const usdBal = (user.balance / CURRENCY_RATE).toFixed(2);
 
@@ -278,7 +480,6 @@ Apna amount enter karo aur payment complete karke balance add karwao.
 <i>Amount type karo — buttons se:</i>`
   );
 }
-
 const KEYPAD_MARKUP = {
   inline_keyboard: [
     [{ text: "💰 1", callback_data: "num_1" }, { text: "💰 2", callback_data: "num_2" }, { text: "💰 3", callback_data: "num_3" }],
@@ -309,12 +510,10 @@ async function updateKeypadMenu(chatId, messageId, user) {
     });
   } catch (e) {}
 }
-// Health check route
+
 app.get('/', (req, res) => {
   res.status(200).send('Bot server is running.');
 });
-
-// Telegram Webhook Route
 app.post('/webhook', async (req, res) => {
   res.sendStatus(200);
   const update = req.body;
@@ -322,10 +521,16 @@ app.post('/webhook', async (req, res) => {
   try {
     if (update.message) {
       const chatId = update.message.chat.id;
-      const text = update.message.text || "";
+      const text = update.message.text || update.message.caption || "";
       const from = update.message.from;
       const user = getUser(from.id, from.first_name);
       const firstWord = (text.trim().split(/\s+/)[0] || "").toLowerCase();
+
+      if (isAdmin(from.id) && adminPostSessions.has(from.id) && !text.startsWith('/')) {
+        const session = adminPostSessions.get(from.id);
+        await handleAdminSessionInput(update.message, session);
+        return;
+      }
 
       if (text.startsWith('/start')) {
         const menu = getMainMenuMarkup(user);
@@ -335,6 +540,82 @@ app.post('/webhook', async (req, res) => {
           parse_mode: "HTML",
           reply_markup: menu.reply_markup
         });
+      }
+      else if (firstWord === '/post' || firstWord === '/newpost') {
+        if (!isAdmin(from.id)) return;
+        const parts = text.trim().split(/\s+/);
+        const targetChatId = parts[1] || String(chatId);
+        const draft = {
+          title: "",
+          body: "",
+          passwordLink: "",
+          setupLink: "",
+          downloadLink: "",
+          footer: "",
+          mediaType: null,
+          mediaId: null,
+          shopBotUrl: SHOP_BOT_URL,
+          websiteUrl: WEBSITE_URL
+        };
+        if (update.message.photo && update.message.photo.length > 0) {
+          draft.mediaType = "photo";
+          draft.mediaId = update.message.photo[update.message.photo.length - 1].file_id;
+        } else if (update.message.video) {
+          draft.mediaType = "video";
+          draft.mediaId = update.message.video.file_id;
+        }
+        const session = { mode: "create", targetChatId, step: "title", draft };
+        adminPostSessions.set(from.id, session);
+        await promptNextAdminField(chatId, session);
+      }
+      else if (firstWord === '/editpost') {
+        if (!isAdmin(from.id)) return;
+        const parts = text.trim().split(/\s+/);
+        let targetChatId = "";
+        let targetMessageId = "";
+
+        if (update.message.reply_to_message) {
+          targetChatId = String(update.message.chat.id);
+          targetMessageId = String(update.message.reply_to_message.message_id);
+        } else if (parts.length >= 3) {
+          targetChatId = parts[1];
+          targetMessageId = parts[2];
+        } else {
+          await axios.post(`${TELEGRAM_API}/sendMessage`, {
+            chat_id: chatId,
+            text: "⚠️ Use: <code>/editpost chat_id message_id</code> ya kisi bot message ko reply karke <code>/editpost</code> likhein.",
+            parse_mode: "HTML"
+          });
+          return;
+        }
+
+        const savedMeta = shopDb.publishedPosts[`${targetChatId}_${targetMessageId}`];
+        const draft = {
+          ...(savedMeta?.draft || {}),
+          title: savedMeta?.draft?.title || "",
+          body: savedMeta?.draft?.body || "",
+          passwordLink: savedMeta?.draft?.passwordLink || "",
+          setupLink: savedMeta?.draft?.setupLink || "",
+          downloadLink: savedMeta?.draft?.downloadLink || "",
+          footer: savedMeta?.draft?.footer || "",
+          shopBotUrl: savedMeta?.draft?.shopBotUrl || SHOP_BOT_URL,
+          websiteUrl: savedMeta?.draft?.websiteUrl || WEBSITE_URL
+        };
+        const hasMedia = Boolean(
+          savedMeta?.hasMedia ||
+          update.message.reply_to_message?.photo ||
+          update.message.reply_to_message?.video
+        );
+        const session = {
+          mode: "edit",
+          targetChatId,
+          targetMessageId,
+          hasMedia,
+          step: "title",
+          draft
+        };
+        adminPostSessions.set(from.id, session);
+        await promptNextAdminField(chatId, session);
       }
       else if (text.startsWith('/setlinks')) {
         if (!isAdmin(from.id)) return;
@@ -631,6 +912,75 @@ app.post('/webhook', async (req, res) => {
       const from = cq.from;
       const user = getUser(from.id, from.first_name);
 
+      if (data.startsWith("adminpost_")) {
+        if (!isAdmin(from.id)) return;
+        const session = adminPostSessions.get(from.id);
+
+        if (data === "adminpost_cancel") {
+          adminPostSessions.delete(from.id);
+          await axios.post(`${TELEGRAM_API}/sendMessage`, { chat_id: chatId, text: "❌ Post action cancelled." });
+        } else if (!session) {
+          await axios.post(`${TELEGRAM_API}/answerCallbackQuery`, {
+            callback_query_id: cq.id,
+            text: "⚠️ Session expire ho gaya, /post dobara chalayein.",
+            show_alert: true
+          });
+        } else if (data === "adminpost_save_edit") {
+          await editExistingBotMessage(session.targetChatId, session.targetMessageId, session.draft);
+          shopDb.publishedPosts[`${session.targetChatId}_${session.targetMessageId}`] = {
+            draft: session.draft,
+            hasMedia: session.hasMedia
+          };
+          saveData();
+          adminPostSessions.delete(from.id);
+          await axios.post(`${TELEGRAM_API}/sendMessage`, {
+            chat_id: chatId,
+            text: `✅ Message updated (<code>${session.targetChatId}</code> / <code>${session.targetMessageId}</code>)!`,
+            parse_mode: "HTML"
+          });
+        } else if (data === "adminpost_send_target") {
+          const sent = await sendAdminCardPayload(session.targetChatId, session.draft);
+          const sentMsgId = sent.data?.result?.message_id;
+          if (sentMsgId) {
+            shopDb.publishedPosts[`${session.targetChatId}_${sentMsgId}`] = {
+              draft: session.draft,
+              hasMedia: Boolean(session.draft.mediaId)
+            };
+            saveData();
+          }
+          adminPostSessions.delete(from.id);
+          await axios.post(`${TELEGRAM_API}/sendMessage`, {
+            chat_id: chatId,
+            text: `✅ Sent to <code>${session.targetChatId}</code> (Msg ID: <code>${sentMsgId || "-"}</code>)!`,
+            parse_mode: "HTML"
+          });
+        } else if (data === "adminpost_broadcast") {
+          let count = 0;
+          for (const uid in shopDb.users) {
+            try {
+              const r = await sendAdminCardPayload(uid, session.draft);
+              const mid = r.data?.result?.message_id;
+              if (mid) {
+                shopDb.publishedPosts[`${uid}_${mid}`] = {
+                  draft: session.draft,
+                  hasMedia: Boolean(session.draft.mediaId)
+                };
+              }
+              count++;
+            } catch (e) {}
+          }
+          saveData();
+          adminPostSessions.delete(from.id);
+          await axios.post(`${TELEGRAM_API}/sendMessage`, {
+            chat_id: chatId,
+            text: `✅ Broadcast complete! Sent to <b>${count}</b> users.`,
+            parse_mode: "HTML"
+          });
+        }
+
+        await axios.post(`${TELEGRAM_API}/answerCallbackQuery`, { callback_query_id: cq.id }).catch(() => {});
+        return;
+      }
       const deletePrevMessage = async () => {
         try {
           await axios.post(`${TELEGRAM_API}/deleteMessage`, { chat_id: chatId, message_id: messageId });
@@ -1119,6 +1469,7 @@ app.post('/webhook', async (req, res) => {
     console.log("Error:", err.message);
   }
 });
+
 async function syncBotCommands() {
   try {
     await axios.post(`${TELEGRAM_API}/setMyCommands`, {
